@@ -18,6 +18,8 @@ import net.minecraftforge.network.PacketDistributor;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 @Mod.EventBusSubscriber(modid = KillCounterMod.MODID)
 public class ServerEvents {
@@ -76,11 +78,16 @@ public class ServerEvents {
     /** Отправляет всем игрокам актуальный счёт команд и таблицу. */
     public static void broadcast(MinecraftServer server, String killer) {
         KillData data = KillData.get(server);
-        List<SyncPacket.Entry> list = new ArrayList<>();
-        data.all().forEach((id, s) -> list.add(new SyncPacket.Entry(id, s.name, s.kills, s.streak, s.team)));
-        list.sort(Comparator.comparingInt(SyncPacket.Entry::kills).reversed()
+
+        List<SyncPacket.Entry> all = new ArrayList<>();
+        for (Map.Entry<UUID, KillData.Stat> e : data.all().entrySet()) {
+            KillData.Stat s = e.getValue();
+            all.add(new SyncPacket.Entry(e.getKey(), s.name, s.kills, s.streak, s.team));
+        }
+        all.sort(Comparator.comparingInt(SyncPacket.Entry::kills).reversed()
                 .thenComparing(SyncPacket.Entry::name, String.CASE_INSENSITIVE_ORDER));
-        if (list.size() > 40) list = new ArrayList<>(list.subList(0, 40));
+
+        List<SyncPacket.Entry> list = all.size() > 40 ? new ArrayList<>(all.subList(0, 40)) : all;
         Network.CHANNEL.send(PacketDistributor.ALL.noArg(),
                 new SyncPacket(list, data.teamKills().clone(), killer));
     }
