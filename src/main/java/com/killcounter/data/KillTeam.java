@@ -7,8 +7,8 @@ import net.minecraft.ChatFormatting;
  * color — RGB цвета команды в интерфейсе, format — цвет в чате.
  */
 public enum KillTeam {
-    FLAME("flame", "Пламя", 0xFF5A36, ChatFormatting.RED),
-    ICE("ice", "Лёд", 0x3CC8FF, ChatFormatting.AQUA);
+    LEGION("legion", "Легион", 0xFF5A36, ChatFormatting.RED),
+    GUARD("guard", "Гвардия", 0x3CC8FF, ChatFormatting.AQUA);
 
     public final String key;
     public final String title;
