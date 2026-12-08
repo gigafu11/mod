@@ -41,6 +41,7 @@ public class MapKeys {
         @SubscribeEvent
         public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
             ClientTerritory.clear();
+            TerritoryMapScreen.clearSession();
         }
     }
 }

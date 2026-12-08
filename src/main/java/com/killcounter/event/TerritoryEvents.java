@@ -9,6 +9,7 @@ import com.killcounter.network.Network;
 import com.killcounter.network.ProgressPacket;
 import com.killcounter.network.TerritoryPacket;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -30,6 +31,7 @@ import java.util.UUID;
  * Territory War: захват чанков 16x16 в Overworld.
  *
  * Правила:
+ * - база команды — чанк с точкой возрождения (кровать или /spawnpoint) её игрока;
  * - захватывать можно только чанк, который граничит со своей территорией;
  * - если в чанке стоят игроки только одной команды, идёт захват (2 минуты);
  * - если в чанке обе команды, захват замирает;
@@ -57,6 +59,21 @@ public class TerritoryEvents {
         KillData kd = KillData.get(server);
         TerritoryData td = TerritoryData.get(server);
 
+        boolean ownersChanged = false;
+
+        // Базы: чанк с точкой возрождения каждого игрока в команде.
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            int t = teamOf(kd, p);
+            Long spawnKey = null;
+            BlockPos rp = p.getRespawnPosition();
+            if (t >= 0 && rp != null && Level.OVERWORLD.equals(p.getRespawnDimension())) {
+                spawnKey = ChunkKey.of(rp.getX() >> 4, rp.getZ() >> 4);
+            }
+            if (td.updateSpawnBase(p.getUUID(), t, spawnKey)) {
+                ownersChanged = true;
+            }
+        }
+
         // Кто в каком чанке стоит (только живые игроки в командах, в Overworld).
         Map<Long, List<ServerPlayer>> inChunk = new HashMap<>();
         Map<UUID, Long> nowChunk = new HashMap<>();
@@ -74,7 +91,6 @@ public class TerritoryEvents {
             nowChunk.put(p.getUUID(), key);
         }
 
-        boolean ownersChanged = false;
         boolean progressChanged = false;
 
         for (Map.Entry<Long, List<ServerPlayer>> e : inChunk.entrySet()) {
@@ -124,7 +140,11 @@ public class TerritoryEvents {
                 for (ServerPlayer p : list) {
                     Long last = LAST_CHUNK.get(p.getUUID());
                     if (last == null || last.longValue() != key) {
-                        bar(p, "Нельзя захватить: чанк не граничит с вашей территорией", ChatFormatting.GRAY);
+                        if (td.count(team) == 0) {
+                            bar(p, "Нет базы: поставьте точку возрождения (кровать или /spawnpoint)", ChatFormatting.GRAY);
+                        } else {
+                            bar(p, "Нельзя захватить: чанк не граничит с вашей территорией", ChatFormatting.GRAY);
+                        }
                     }
                 }
                 continue;
@@ -234,11 +254,12 @@ public class TerritoryEvents {
             vals[i] = e.getValue().byteValue();
             i++;
         }
-        int bs = td.bases().size();
+        Map<Long, Integer> allBases = td.allBases();
+        int bs = allBases.size();
         long[] bKeys = new long[bs];
         byte[] bVals = new byte[bs];
         i = 0;
-        for (Map.Entry<Long, Integer> e : td.bases().entrySet()) {
+        for (Map.Entry<Long, Integer> e : allBases.entrySet()) {
             bKeys[i] = e.getKey();
             bVals[i] = e.getValue().byteValue();
             i++;

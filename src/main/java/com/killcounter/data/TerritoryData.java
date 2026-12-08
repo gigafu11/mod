@@ -5,11 +5,17 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * Территории (Territory War): кому принадлежит каждый чанк Overworld, где стоят базы
  * и как идёт захват. Всё хранится в папке мира и переживает перезапуск сервера.
+ *
+ * База команды — это чанк с точкой возрождения (кровать или /spawnpoint) любого её игрока.
+ * Кроме того, оператор может поставить базу вручную командой /kills base set.
  */
 public class TerritoryData extends SavedData {
     private static final String NAME = "killcounter_territory";
@@ -20,10 +26,18 @@ public class TerritoryData extends SavedData {
         public int value;
     }
 
+    /** Точка возрождения игрока: в каком чанке и за какую команду он стоит. */
+    public static class SpawnBase {
+        public long key;
+        public int team = -1;
+    }
+
     /** Чанк -> номер команды-владельца. Чанков без записи не принадлежат никому. */
     private final Map<Long, Integer> owners = new HashMap<>();
-    /** Чанк -> номер команды, которой принадлежит база на этом чанке. */
+    /** Базы, поставленные оператором вручную: чанк -> команда. */
     private final Map<Long, Integer> bases = new HashMap<>();
+    /** Базы из точек возрождения: игрок -> чанк и команда. */
+    private final Map<UUID, SpawnBase> spawnBases = new HashMap<>();
     private final Map<Long, Progress> progress = new HashMap<>();
 
     public static TerritoryData get(MinecraftServer server) {
@@ -50,8 +64,57 @@ public class TerritoryData extends SavedData {
 
     /** Номер команды, которой принадлежит база на чанке, или -1, если базы нет. */
     public int base(long key) {
-        Integer b = bases.get(key);
-        return b == null ? -1 : b;
+        Integer manual = bases.get(key);
+        if (manual != null) return manual;
+        int found = -1;
+        for (SpawnBase sb : spawnBases.values()) {
+            if (sb.key != key) continue;
+            if (sb.team == owner(key)) return sb.team;
+            if (found < 0) found = sb.team;
+        }
+        return found;
+    }
+
+    /** Все базы (ручные и из точек возрождения): чанк -> команда. */
+    public Map<Long, Integer> allBases() {
+        Set<Long> keys = new HashSet<>(bases.keySet());
+        for (SpawnBase sb : spawnBases.values()) {
+            keys.add(sb.key);
+        }
+        Map<Long, Integer> out = new HashMap<>();
+        for (long k : keys) {
+            out.put(k, base(k));
+        }
+        return out;
+    }
+
+    /**
+     * Обновляет точку возрождения игрока. key == null или team < 0 убирает его базу.
+     * Если чанк с точкой возрождения ничей, он становится территорией команды.
+     * Возвращает true, если что-то изменилось.
+     */
+    public boolean updateSpawnBase(UUID id, int team, Long key) {
+        SpawnBase cur = spawnBases.get(id);
+        if (key == null || team < 0) {
+            if (cur != null) {
+                spawnBases.remove(id);
+                setDirty();
+                return true;
+            }
+            return false;
+        }
+        if (cur != null && cur.key == key.longValue() && cur.team == team) {
+            return false;
+        }
+        SpawnBase nb = new SpawnBase();
+        nb.key = key;
+        nb.team = team;
+        spawnBases.put(id, nb);
+        if (owner(key) < 0) {
+            owners.put(key, team);
+        }
+        setDirty();
+        return true;
     }
 
     public void setOwner(long key, int team) {
@@ -59,7 +122,7 @@ public class TerritoryData extends SavedData {
         setDirty();
     }
 
-    /** Ставит базу команды на чанк; чанк сразу становится её территорией. */
+    /** Ставит базу команды на чанк вручную; чанк сразу становится её территорией. */
     public void setBase(long key, int team) {
         bases.put(key, team);
         owners.put(key, team);
@@ -95,7 +158,7 @@ public class TerritoryData extends SavedData {
     public void reset() {
         owners.clear();
         progress.clear();
-        for (Map.Entry<Long, Integer> e : bases.entrySet()) {
+        for (Map.Entry<Long, Integer> e : allBases().entrySet()) {
             owners.put(e.getKey(), e.getValue());
         }
         setDirty();
@@ -116,6 +179,18 @@ public class TerritoryData extends SavedData {
         n = Math.min(bKeys.length, bVals.length);
         for (int i = 0; i < n; i++) {
             data.bases.put(bKeys[i], (int) bVals[i]);
+        }
+
+        long[] hi = tag.getLongArray("spawnHi");
+        long[] lo = tag.getLongArray("spawnLo");
+        long[] sKeys = tag.getLongArray("spawnKeys");
+        byte[] sTeams = tag.getByteArray("spawnTeams");
+        n = Math.min(Math.min(hi.length, lo.length), Math.min(sKeys.length, sTeams.length));
+        for (int i = 0; i < n; i++) {
+            SpawnBase sb = new SpawnBase();
+            sb.key = sKeys[i];
+            sb.team = sTeams[i];
+            data.spawnBases.put(new UUID(hi[i], lo[i]), sb);
         }
 
         long[] pKeys = tag.getLongArray("progKeys");
@@ -154,6 +229,24 @@ public class TerritoryData extends SavedData {
         }
         tag.putLongArray("baseKeys", bKeys);
         tag.putByteArray("baseTeams", bVals);
+
+        int sn = spawnBases.size();
+        long[] hi = new long[sn];
+        long[] lo = new long[sn];
+        long[] sKeys = new long[sn];
+        byte[] sTeams = new byte[sn];
+        i = 0;
+        for (Map.Entry<UUID, SpawnBase> e : spawnBases.entrySet()) {
+            hi[i] = e.getKey().getMostSignificantBits();
+            lo[i] = e.getKey().getLeastSignificantBits();
+            sKeys[i] = e.getValue().key;
+            sTeams[i] = (byte) e.getValue().team;
+            i++;
+        }
+        tag.putLongArray("spawnHi", hi);
+        tag.putLongArray("spawnLo", lo);
+        tag.putLongArray("spawnKeys", sKeys);
+        tag.putByteArray("spawnTeams", sTeams);
 
         long[] pKeys = new long[progress.size()];
         byte[] pTeams = new byte[progress.size()];

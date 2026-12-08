@@ -121,7 +121,7 @@ public class KillCommands {
         int cz = p.blockPosition().getZ() >> 4;
         boolean removed = TerritoryData.get(src.getServer()).removeBase(ChunkKey.of(cx, cz));
         if (!removed) {
-            src.sendFailure(Component.literal("На этом чанке нет базы."));
+            src.sendFailure(Component.literal("На этом чанке нет ручной базы. База из точки возрождения убирается сменой точки возрождения."));
             return 0;
         }
         TerritoryEvents.sendAll(src.getServer());
