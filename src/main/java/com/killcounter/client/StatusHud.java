@@ -82,7 +82,7 @@ public class StatusHud {
     @Mod.EventBusSubscriber(modid = KillCounterMod.MODID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
     public static class ModBus {
         @SubscribeEvent
-        public static void onRegisterOverlays(RegisterGuiOverlaysEvent event) {
+        public static void onRegisterStatusHud(RegisterGuiOverlaysEvent event) {
             event.registerAboveAll("territory_status", StatusHud::render);
         }
     }
@@ -90,7 +90,7 @@ public class StatusHud {
     @Mod.EventBusSubscriber(modid = KillCounterMod.MODID, value = Dist.CLIENT)
     public static class ForgeBus {
         @SubscribeEvent
-        public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        public static void onStatusHudLogout(ClientPlayerNetworkEvent.LoggingOut event) {
             ClientStatus.clear();
         }
     }

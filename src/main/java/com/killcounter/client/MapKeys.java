@@ -39,7 +39,7 @@ public class MapKeys {
         }
 
         @SubscribeEvent
-        public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        public static void onMapLogout(ClientPlayerNetworkEvent.LoggingOut event) {
             ClientTerritory.clear();
             TerritoryMapScreen.clearSession();
         }

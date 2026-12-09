@@ -218,7 +218,7 @@ public class KillHud {
     @Mod.EventBusSubscriber(modid = KillCounterMod.MODID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
     public static class ModBus {
         @SubscribeEvent
-        public static void onRegisterOverlays(RegisterGuiOverlaysEvent event) {
+        public static void onRegisterKillHud(RegisterGuiOverlaysEvent event) {
             event.registerAboveAll("kill_hud", KillHud::render);
         }
     }
@@ -226,7 +226,7 @@ public class KillHud {
     @Mod.EventBusSubscriber(modid = KillCounterMod.MODID, value = Dist.CLIENT)
     public static class ForgeBus {
         @SubscribeEvent
-        public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        public static void onKillHudLogout(ClientPlayerNetworkEvent.LoggingOut event) {
             ClientKillData.clear();
         }
     }
