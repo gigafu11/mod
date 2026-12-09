@@ -6,7 +6,7 @@ import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public class Network {
-    private static final String PROTOCOL = "2";
+    private static final String PROTOCOL = "3";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(KillCounterMod.MODID, "main"),
@@ -19,5 +19,7 @@ public class Network {
                 TerritoryPacket::encode, TerritoryPacket::decode, TerritoryPacket::handle);
         CHANNEL.registerMessage(2, ProgressPacket.class,
                 ProgressPacket::encode, ProgressPacket::decode, ProgressPacket::handle);
+        CHANNEL.registerMessage(3, StatusPacket.class,
+                StatusPacket::encode, StatusPacket::decode, StatusPacket::handle);
     }
 }

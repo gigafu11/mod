@@ -7,6 +7,7 @@ import com.killcounter.data.KillTeam;
 import com.killcounter.data.TerritoryData;
 import com.killcounter.network.Network;
 import com.killcounter.network.ProgressPacket;
+import com.killcounter.network.StatusPacket;
 import com.killcounter.network.TerritoryPacket;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -39,6 +40,7 @@ import java.util.UUID;
  * - если защитники стоят в своём чанке, они сбивают прогресс врага;
  * - потерянная база становится нейтральной, пока её чанк не вернут.
  *
+ * Короткие надписи («Захват сектора 45%») уходят игроку в правый верхний угол экрана.
  * Чтобы сделать захват быстрее или медленнее — поменяй CAPTURE_SECONDS.
  */
 @Mod.EventBusSubscriber(modid = KillCounterMod.MODID)
@@ -46,6 +48,9 @@ public class TerritoryEvents {
 
     /** Сколько секунд длится захват чанка. */
     public static final int CAPTURE_SECONDS = 120;
+
+    private static final int COLOR_WARN = 0xFFE27A;
+    private static final int COLOR_INFO = 0xA0A6B0;
 
     /** Где игрок стоял в прошлую секунду (чтобы подсказку показывать один раз при входе в чанк). */
     private static final Map<UUID, Long> LAST_CHUNK = new HashMap<>();
@@ -106,7 +111,7 @@ public class TerritoryEvents {
             // Обе команды в чанке: захват остановлен.
             if (n[0] > 0 && n[1] > 0) {
                 for (ServerPlayer p : list) {
-                    bar(p, "Сектор оспаривается — захват остановлен", ChatFormatting.YELLOW);
+                    status(p, "Сектор оспаривается", COLOR_WARN, -1);
                 }
                 continue;
             }
@@ -124,11 +129,11 @@ public class TerritoryEvents {
                     if (pr.value <= 0) {
                         td.progress().remove(key);
                         for (ServerPlayer p : list) {
-                            bar(p, "Захват отбит!", kt.format);
+                            status(p, "Захват отбит", kt.color, -1);
                         }
                     } else {
                         for (ServerPlayer p : list) {
-                            bar(p, "Защита сектора: захват врага " + percent(pr) + "%", kt.format);
+                            status(p, "Захват врага", kt.color, percent(pr));
                         }
                     }
                 }
@@ -141,9 +146,9 @@ public class TerritoryEvents {
                     Long last = LAST_CHUNK.get(p.getUUID());
                     if (last == null || last.longValue() != key) {
                         if (td.count(team) == 0) {
-                            bar(p, "Нет базы: поставьте точку возрождения (кровать или /spawnpoint)", ChatFormatting.GRAY);
+                            status(p, "Нет базы: нужна точка возрождения", COLOR_INFO, -1);
                         } else {
-                            bar(p, "Нельзя захватить: чанк не граничит с вашей территорией", ChatFormatting.GRAY);
+                            status(p, "Не граничит с вашей территорией", COLOR_INFO, -1);
                         }
                     }
                 }
@@ -165,7 +170,7 @@ public class TerritoryEvents {
                     pr.value = 0;
                 }
                 for (ServerPlayer p : list) {
-                    bar(p, "Вы сбиваете чужой захват…", kt.format);
+                    status(p, "Сбиваем чужой захват", kt.color, percent(pr));
                 }
                 continue;
             }
@@ -178,12 +183,12 @@ public class TerritoryEvents {
                 td.setOwner(key, team);
                 ownersChanged = true;
                 for (ServerPlayer p : list) {
-                    bar(p, "Сектор захвачен!", kt.format);
+                    status(p, "Сектор захвачен", kt.color, 100);
                 }
                 announceCapture(server, td, key, team, owner);
             } else {
                 for (ServerPlayer p : list) {
-                    bar(p, "Захват сектора: " + percent(pr) + "%", kt.format);
+                    status(p, "Захват сектора", kt.color, percent(pr));
                 }
             }
         }
@@ -291,8 +296,9 @@ public class TerritoryEvents {
         return s == null ? -1 : s.team;
     }
 
-    private static void bar(ServerPlayer p, String text, ChatFormatting color) {
-        p.displayClientMessage(Component.literal(text).withStyle(color, ChatFormatting.BOLD), true);
+    /** Короткая надпись в правом верхнем углу экрана игрока. percent < 0 — без полоски. */
+    private static void status(ServerPlayer p, String text, int rgb, int percent) {
+        Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new StatusPacket(text, rgb, percent));
     }
 
     private static void broadcast(MinecraftServer server, Component message) {

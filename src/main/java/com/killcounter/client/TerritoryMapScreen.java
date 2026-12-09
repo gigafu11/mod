@@ -34,22 +34,23 @@ import java.util.UUID;
  * Стратегическая карта Territory War (клавиша M).
  *
  * Управление:
+ * - колесо мыши — приблизить и отдалить карту (приближение идёт к курсору);
  * - правая кнопка мыши (зажать и тянуть) — двигать карту;
  * - левая кнопка — поставить метку, клик по метке — убрать её;
  * - C — вернуться к себе;
  * - M или Esc — закрыть.
  *
+ * У каждого обозначения своя иконка: щит — Гвардия, череп — Легион,
+ * пунктирный круг — нейтральные земли, песочные часы — идёт захват, замок — база,
+ * булавка — метка, стрелки — ты и союзники.
+ *
  * Рядом с каждой меткой показано расстояние в метрах от тебя. Рельеф рисуется для чанков,
- * которые игра уже загрузила; когда ты уходишь дальше, они остаются на карте.
- * Север сверху.
+ * которые игра уже загрузила; когда ты уходишь дальше, они остаются на карте. Север сверху.
  */
 public class TerritoryMapScreen extends Screen {
 
-    /** Радиус обзора в чанках: на экране видно (2*R+1) x (2*R+1) чанков. */
-    private static final int R = 10;
-    private static final int N = R * 2 + 1;
-    /** В текстуре на чанк больше с каждой стороны, чтобы карту можно было плавно двигать. */
-    private static final int RT = R + 1;
+    /** Радиус рельефа в чанках вокруг центра карты. */
+    private static final int RT = 20;
     private static final int NT = RT * 2 + 1;
     /** Пикселей текстуры на чанк (2 блока на пиксель). */
     private static final int PX = 8;
@@ -57,17 +58,83 @@ public class TerritoryMapScreen extends Screen {
     private static final int PANEL_W = 124;
     private static final long REFRESH_MS = 1000L;
     private static final int MAX_MARKERS = 30;
+    /** Во сколько раз за один щелчок колеса меняется масштаб. */
+    private static final double ZOOM_STEP = 1.2;
+    /** Максимум пикселей на чанк (самое сильное приближение). */
+    private static final double MAX_SCALE = 44.0;
 
     private static final int NEUTRAL_RGB = 0x808890;
     private static final int MARK_RGB = 0xFFB030;
     private static final int YELLOW = 0xFFFFE27A;
     private static final int UNKNOWN_ABGR = 0xFF1C140F;
+    private static final int TEXT = 0xFFE6E8EC;
+    private static final int DIM = 0xFF8A8F98;
+
+    // ---------- Иконки (пиксельные, 7x7; # — цвет, w — белый, o — тёмный, y — акцент) ----------
+
+    private static final String[] SHIELD = {
+            "#######",
+            "#w###.#",
+            "#w#####",
+            "#######",
+            ".#####.",
+            "..###..",
+            "...#..."
+    };
+    private static final String[] SKULL = {
+            ".#####.",
+            "#######",
+            "#oo#oo#",
+            "#oo#oo#",
+            ".##o##.",
+            ".#####.",
+            ".#.#.#."
+    };
+    private static final String[] NEUTRAL = {
+            "..###..",
+            ".#...#.",
+            "#.....#",
+            "#..w..#",
+            "#.....#",
+            ".#...#.",
+            "..###.."
+    };
+    private static final String[] HOURGLASS = {
+            "#######",
+            ".#www#.",
+            "..#w#..",
+            "...#...",
+            "..#w#..",
+            ".#www#.",
+            "#######"
+    };
+    private static final String[] CASTLE = {
+            "#.#.#.#",
+            "#######",
+            ".#####.",
+            ".#####.",
+            ".##o##.",
+            ".##o##.",
+            ".#####."
+    };
+    private static final String[] PIN = {
+            ".#####.",
+            "#######",
+            "###o###",
+            "#######",
+            ".#####.",
+            "..###..",
+            "...#..."
+    };
+    private static final int[][] OUTLINE = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
 
     /** Запомненный рельеф чанков (на время игры в этом мире). */
     private static final Map<Long, int[]> TERRAIN = new HashMap<>();
     private static ClientLevel terrainLevel;
     /** Метки игрока: {x, z} в блоках. */
     private static final List<double[]> MARKERS = new ArrayList<>();
+    /** Масштаб карты в пикселях на чанк (0 — выбрать автоматически при первом открытии). */
+    private static double scale = 0.0;
 
     private DynamicTexture texture;
     private ResourceLocation textureId;
@@ -84,7 +151,6 @@ public class TerritoryMapScreen extends Screen {
     private int x0;
     private int y0;
     private int size = 200;
-    private int cs = 10;
     private int mapCx;
     private int mapCy;
 
@@ -97,6 +163,7 @@ public class TerritoryMapScreen extends Screen {
         MARKERS.clear();
         TERRAIN.clear();
         terrainLevel = null;
+        scale = 0.0;
     }
 
     @Override
@@ -134,6 +201,27 @@ public class TerritoryMapScreen extends Screen {
         }
     }
 
+    // ---------- Масштаб ----------
+
+    private double minScale() {
+        // Рельеф есть на (2*RT-1) чанков, дальше карта пустая — не даём отдалиться больше.
+        return size / (2.0 * RT - 2.0);
+    }
+
+    private void clampScale() {
+        scale = Math.max(minScale(), Math.min(MAX_SCALE, scale));
+    }
+
+    /** Меняет масштаб так, чтобы точка под (mx, my) осталась на месте. */
+    private void zoomAt(double mx, double my, double factor) {
+        double wx = worldX(mx);
+        double wz = worldZ(my);
+        scale *= factor;
+        clampScale();
+        viewX = wx - (mx - mapCx) * 16.0 / scale;
+        viewZ = wz - (my - mapCy) * 16.0 / scale;
+    }
+
     // ---------- Ввод ----------
 
     @Override
@@ -146,18 +234,38 @@ public class TerritoryMapScreen extends Screen {
             centerOnPlayer();
             return true;
         }
+        if (keyCode == GLFW.GLFW_KEY_EQUAL || keyCode == GLFW.GLFW_KEY_KP_ADD) {
+            zoomAt(mapCx, mapCy, ZOOM_STEP);
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_MINUS || keyCode == GLFW.GLFW_KEY_KP_SUBTRACT) {
+            zoomAt(mapCx, mapCy, 1.0 / ZOOM_STEP);
+            return true;
+        }
         return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mx, double my, double delta) {
+        if (delta == 0.0) return false;
+        double factor = delta > 0 ? ZOOM_STEP : 1.0 / ZOOM_STEP;
+        if (inMap(mx, my)) {
+            zoomAt(mx, my, factor);
+        } else {
+            zoomAt(mapCx, mapCy, factor);
+        }
+        return true;
     }
 
     @Override
     public boolean mouseClicked(double mx, double my, int button) {
         if (button == 0 && inMap(mx, my)) {
-            // Клик по существующей метке убирает её.
+            // Клик по существующей метке убирает её (центр иконки-булавки чуть выше точки).
             for (int i = 0; i < MARKERS.size(); i++) {
                 double[] m = MARKERS.get(i);
                 double dx = markerX(m) - mx;
-                double dy = markerY(m) - my;
-                if (dx * dx + dy * dy <= 36.0) {
+                double dy = markerY(m) - 4 - my;
+                if (dx * dx + dy * dy <= 49.0) {
                     MARKERS.remove(i);
                     return true;
                 }
@@ -173,8 +281,8 @@ public class TerritoryMapScreen extends Screen {
     @Override
     public boolean mouseDragged(double mx, double my, int button, double dragX, double dragY) {
         if (button == 1) {
-            viewX -= dragX * 16.0 / cs;
-            viewZ -= dragY * 16.0 / cs;
+            viewX -= dragX * 16.0 / scale;
+            viewZ -= dragY * 16.0 / scale;
             return true;
         }
         return super.mouseDragged(mx, my, button, dragX, dragY);
@@ -187,19 +295,19 @@ public class TerritoryMapScreen extends Screen {
     // ---------- Перевод координат ----------
 
     private int sx(double wx) {
-        return mapCx + (int) Math.round((wx - viewX) * cs / 16.0);
+        return mapCx + (int) Math.round((wx - viewX) * scale / 16.0);
     }
 
     private int sy(double wz) {
-        return mapCy + (int) Math.round((wz - viewZ) * cs / 16.0);
+        return mapCy + (int) Math.round((wz - viewZ) * scale / 16.0);
     }
 
     private double worldX(double mx) {
-        return viewX + (mx - mapCx) * 16.0 / cs;
+        return viewX + (mx - mapCx) * 16.0 / scale;
     }
 
     private double worldZ(double my) {
-        return viewZ + (my - mapCy) * 16.0 / cs;
+        return viewZ + (my - mapCy) * 16.0 / scale;
     }
 
     /** Положение метки на экране; если она за краем карты, прижимается к краю. */
@@ -208,7 +316,21 @@ public class TerritoryMapScreen extends Screen {
     }
 
     private int markerY(double[] m) {
-        return Math.max(y0 + 5, Math.min(y0 + size - 5, sy(m[1])));
+        return Math.max(y0 + 9, Math.min(y0 + size - 3, sy(m[1])));
+    }
+
+    /** Площадь в квадратных метрах: один чанк 16x16 — это 256 м². */
+    private static String formatArea(int chunks) {
+        long m2 = chunks * 256L;
+        String digits = Long.toString(m2);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < digits.length(); i++) {
+            if (i > 0 && (digits.length() - i) % 3 == 0) {
+                sb.append(' ');
+            }
+            sb.append(digits.charAt(i));
+        }
+        return sb + " м²";
     }
 
     private static String formatDistance(double d) {
@@ -230,13 +352,16 @@ public class TerritoryMapScreen extends Screen {
         if (me == null || level == null || texture == null) return;
 
         // Раскладка.
-        cs = Math.max(5, Math.min(14, Math.min((height - 56) / N, (width - PANEL_W - 24) / N)));
-        size = N * cs;
+        size = Math.max(120, Math.min(300, Math.min(height - 56, width - PANEL_W - 24)));
         int totalW = size + 8 + PANEL_W;
         x0 = (width - totalW) / 2;
         y0 = (height - size) / 2 + 6;
         mapCx = x0 + size / 2;
         mapCy = y0 + size / 2;
+        if (scale <= 0.0) {
+            scale = size / 21.0;
+        }
+        clampScale();
 
         // Рельеф обновляем, когда центр карты сменил чанк или раз в секунду.
         if (terrainLevel != level) {
@@ -259,9 +384,10 @@ public class TerritoryMapScreen extends Screen {
         // Рамка и заголовок.
         g.fill(x0 - 4, y0 - 18, x0 + totalW + 4, y0 + size + 4, 0xE6101018);
         g.fill(x0 - 4, y0 - 18, x0 + totalW + 4, y0 - 17, 0xFFFFC83C);
-        g.drawString(font, "TERRITORY WAR", x0, y0 - 13, 0xFFFFE9A8, true);
-        String north = "север сверху";
-        g.drawString(font, north, x0 + size - font.width(north), y0 - 13, 0xFF8A8F98, true);
+        icon(g, x0, y0 - 14, CASTLE, 0xFFC83C, 0);
+        g.drawString(font, "TERRITORY WAR", x0 + 11, y0 - 13, 0xFFFFE9A8, true);
+        String info = "север сверху  ·  обзор " + Math.round(size * 16.0 / scale) + " м";
+        g.drawString(font, info, x0 + size - font.width(info), y0 - 13, DIM, true);
 
         // Всё, что внутри карты, обрезается по её рамке.
         g.fill(x0, y0, x0 + size, y0 + size, 0xFF0C0C12);
@@ -273,18 +399,24 @@ public class TerritoryMapScreen extends Screen {
         int ty1 = sy((ccz + RT + 1) * 16.0);
         g.blit(textureId, tx0, ty0, tx1 - tx0, ty1 - ty0, 0f, 0f, TEX, TEX, TEX, TEX);
 
+        // Видимые чанки.
+        int cxMin = (int) Math.floor(worldX(x0) / 16.0) - 1;
+        int cxMax = (int) Math.floor(worldX(x0 + size) / 16.0) + 1;
+        int czMin = (int) Math.floor(worldZ(y0) / 16.0) - 1;
+        int czMax = (int) Math.floor(worldZ(y0 + size) / 16.0) + 1;
+
         // Сетка чанков.
-        for (int c = ccx - RT; c <= ccx + RT + 1; c++) {
+        for (int c = cxMin; c <= cxMax + 1; c++) {
             int x = sx(c * 16.0);
             g.fill(x, y0, x + 1, y0 + size, 0x18FFFFFF);
         }
-        for (int c = ccz - RT; c <= ccz + RT + 1; c++) {
+        for (int c = czMin; c <= czMax + 1; c++) {
             int y = sy(c * 16.0);
             g.fill(x0, y, x0 + size, y + 1, 0x18FFFFFF);
         }
 
         if (overworld) {
-            drawTerritories(g, ccx, ccz);
+            drawTerritories(g, cxMin, cxMax, czMin, czMax);
             drawBases(g);
         }
         drawMarkers(g, me);
@@ -311,16 +443,16 @@ public class TerritoryMapScreen extends Screen {
             int by = Math.max(2, mouseY - 24);
             g.fill(bx, by, bx + bw, by + 22, 0xDD000000);
             g.drawString(font, dist, bx + 3, by + 3, 0xFFFFE9A8, false);
-            g.drawString(font, coords, bx + 3, by + 12, 0xFF8A8F98, false);
+            g.drawString(font, coords, bx + 3, by + 12, DIM, false);
         }
 
         super.render(g, mouseX, mouseY, partialTick);
     }
 
-    private void drawTerritories(GuiGraphics g, int ccx, int ccz) {
-        int bw = cs >= 9 ? 2 : 1;
-        for (int cz = ccz - RT; cz <= ccz + RT; cz++) {
-            for (int cx = ccx - RT; cx <= ccx + RT; cx++) {
+    private void drawTerritories(GuiGraphics g, int cxMin, int cxMax, int czMin, int czMax) {
+        int bw = scale >= 14 ? 2 : 1;
+        for (int cz = czMin; cz <= czMax; cz++) {
+            for (int cx = cxMin; cx <= cxMax; cx++) {
                 int rx = sx(cx * 16.0);
                 int rx1 = sx((cx + 1) * 16.0);
                 int rz = sy(cz * 16.0);
@@ -351,7 +483,7 @@ public class TerritoryMapScreen extends Screen {
                     }
                 }
 
-                // Идущий захват: заливка снизу вверх и жёлтая рамка.
+                // Идущий захват: заливка снизу вверх, жёлтая рамка, песочные часы и процент.
                 int[] pr = ClientTerritory.progress.get(key);
                 if (pr != null) {
                     KillTeam pt = KillTeam.byId(pr[0]);
@@ -363,6 +495,12 @@ public class TerritoryMapScreen extends Screen {
                     g.fill(rx, rz1 - 1, rx1, rz1, YELLOW);
                     g.fill(rx, rz, rx + 1, rz1, YELLOW);
                     g.fill(rx1 - 1, rz, rx1, rz1, YELLOW);
+                    if (scale >= 12) {
+                        icon(g, rx1 - 10, rz + 3, HOURGLASS, 0xFFE27A, 0);
+                    }
+                    if (scale >= 28) {
+                        g.drawString(font, pr[1] + "%", rx + 4, rz + 4, 0xFFFFFFFF, true);
+                    }
                 }
             }
         }
@@ -379,8 +517,7 @@ public class TerritoryMapScreen extends Screen {
             int cx = sx((ChunkKey.x(key) + 0.5) * 16.0);
             int cy = sy((ChunkKey.z(key) + 0.5) * 16.0);
             if (cx < x0 - 10 || cx > x0 + size + 10 || cy < y0 - 10 || cy > y0 + size + 10) continue;
-            marker(g, cx, cy, Math.max(2, cs / 4), rgb);
-            g.fill(cx, cy, cx + 1, cy + 1, 0xFFFFFFFF);
+            icon(g, cx - 3, cy - 3, CASTLE, rgb, 0);
         }
     }
 
@@ -394,13 +531,13 @@ public class TerritoryMapScreen extends Screen {
         for (double[] m : MARKERS) {
             int cx = markerX(m);
             int cy = markerY(m);
-            marker(g, cx, cy, 2, MARK_RGB);
+            icon(g, cx - 3, cy - 7, PIN, MARK_RGB, 0);
 
             String label = formatDistance(Math.hypot(m[0] - me.getX(), m[1] - me.getZ()));
             int lw = font.width(label);
-            int lx = cx + 6 + lw > x0 + size ? cx - 6 - lw : cx + 6;
-            g.fill(lx - 1, cy - 5, lx + lw + 1, cy + 4, 0xAA000000);
-            g.drawString(font, label, lx, cy - 4, 0xFFFFE9A8, false);
+            int lx = cx + 7 + lw > x0 + size ? cx - 7 - lw : cx + 7;
+            g.fill(lx - 1, cy - 8, lx + lw + 1, cy + 1, 0xAA000000);
+            g.drawString(font, label, lx, cy - 7, 0xFFFFE9A8, false);
         }
     }
 
@@ -418,40 +555,48 @@ public class TerritoryMapScreen extends Screen {
     }
 
     private void drawPlayers(GuiGraphics g, ClientLevel level, LocalPlayer me) {
-        // Союзники.
+        // Союзники — стрелки цвета команды.
         int myTeam = teamOf(me.getUUID());
         KillTeam mt = KillTeam.byId(myTeam);
         if (mt != null) {
             for (AbstractClientPlayer p : level.players()) {
                 if (p == me) continue;
                 if (teamOf(p.getUUID()) != myTeam) continue;
-                marker(g, sx(p.getX()), sy(p.getZ()), 2, mt.color);
+                arrow(g, sx(p.getX()), sy(p.getZ()), p.getYRot(), 4.0, mt.color);
             }
         }
 
-        // Ты.
-        int mx = sx(me.getX());
-        int my = sy(me.getZ());
-        marker(g, mx, my, 2, 0xFFFFFF);
-        double rad = Math.toRadians(me.getYRot());
-        int tx = mx + (int) Math.round(-Math.sin(rad) * 6);
-        int ty = my + (int) Math.round(Math.cos(rad) * 6);
-        g.fill(tx - 1, ty - 1, tx + 1, ty + 1, YELLOW);
+        // Ты — большая белая стрелка по направлению взгляда.
+        arrow(g, sx(me.getX()), sy(me.getZ()), me.getYRot(), 5.5, 0xFFFFFF);
     }
+
+    // ---------- Панель справа ----------
 
     private void drawPanel(GuiGraphics g, int px, LocalPlayer me) {
         g.fill(px, y0, px + PANEL_W, y0 + size, 0xCC14141E);
         int tx = px + 7;
+        int right = px + PANEL_W - 7;
         int ty = y0 + 6;
 
-        g.drawString(font, "Чанки", tx, ty, 0xFFFFE9A8, true);
+        // Счёт чанков.
+        g.drawString(font, "ЗАХВАЧЕНО", tx, ty, 0xFFFFE9A8, true);
         ty += 11;
-        ty = scoreRow(g, tx, ty, KillTeam.GUARD);
-        ty = scoreRow(g, tx, ty, KillTeam.LEGION);
-
         int guard = ClientTerritory.count(KillTeam.GUARD.ordinal());
         int legion = ClientTerritory.count(KillTeam.LEGION.ordinal());
-        ty += 2;
+        ty = scoreRow(g, tx, right, ty, KillTeam.GUARD, guard);
+        ty = scoreRow(g, tx, right, ty, KillTeam.LEGION, legion);
+
+        // Полоска соотношения.
+        int bw = right - tx;
+        int total = guard + legion;
+        g.fill(tx, ty, right, ty + 4, 0xFF000000);
+        g.fill(tx + 1, ty + 1, right - 1, ty + 3, 0xFF2A2D36);
+        if (total > 0) {
+            int gw = (bw - 2) * guard / total;
+            g.fill(tx + 1, ty + 1, tx + 1 + gw, ty + 3, 0xFF000000 | KillTeam.GUARD.color);
+            g.fill(tx + 1 + gw, ty + 1, right - 1, ty + 3, 0xFF000000 | KillTeam.LEGION.color);
+        }
+        ty += 7;
         if (guard == legion) {
             g.drawString(font, "Пока ничья", tx, ty, 0xFFB8BCC6, true);
         } else {
@@ -460,60 +605,145 @@ public class TerritoryMapScreen extends Screen {
         }
         ty += 14;
 
+        // Обозначения.
         g.fill(px + 6, ty - 4, px + PANEL_W - 6, ty - 3, 0x33FFFFFF);
-        g.drawString(font, "Обозначения", tx, ty, 0xFFFFE9A8, true);
+        g.drawString(font, "ОБОЗНАЧЕНИЯ", tx, ty, 0xFFFFE9A8, true);
         ty += 11;
 
-        legendRow(g, tx, ty, 0xFF000000 | KillTeam.GUARD.color, KillTeam.GUARD.title);
-        ty += 10;
-        legendRow(g, tx, ty, 0xFF000000 | KillTeam.LEGION.color, KillTeam.LEGION.title);
-        ty += 10;
-        legendRow(g, tx, ty, 0xFF000000 | NEUTRAL_RGB, "Нейтральные");
-        ty += 10;
-
-        // Захват.
-        g.fill(tx, ty, tx + 8, ty + 8, YELLOW);
-        g.fill(tx + 1, ty + 1, tx + 7, ty + 7, 0xFF202028);
-        g.fill(tx + 1, ty + 4, tx + 7, ty + 7, 0xFFB0B0B0);
-        g.drawString(font, "Захват", tx + 12, ty, 0xFFE6E8EC, true);
-        ty += 10;
-
-        // База.
-        g.fill(tx, ty, tx + 8, ty + 8, 0xFF000000);
-        g.fill(tx + 1, ty + 1, tx + 7, ty + 7, 0xFFC8CCD4);
-        g.fill(tx + 3, ty + 3, tx + 5, ty + 5, 0xFFFFFFFF);
-        g.drawString(font, "База", tx + 12, ty, 0xFFE6E8EC, true);
-        ty += 10;
-
-        legendRow(g, tx, ty, 0xFF000000 | MARK_RGB, "Метка");
-        ty += 10;
-        legendRow(g, tx, ty, 0xFFFFFFFF, "Ты");
-        ty += 10;
         KillTeam mt = KillTeam.byId(teamOf(me.getUUID()));
-        legendRow(g, tx, ty, mt != null ? 0xFF000000 | mt.color : 0xFF808890, "Союзник");
+        legendIcon(g, tx, ty, SHIELD, KillTeam.GUARD.color, KillTeam.GUARD.title);
+        ty += 10;
+        legendIcon(g, tx, ty, SKULL, KillTeam.LEGION.color, KillTeam.LEGION.title);
+        ty += 10;
+        legendIcon(g, tx, ty, NEUTRAL, NEUTRAL_RGB, "Нейтральные");
+        ty += 10;
+        legendIcon(g, tx, ty, HOURGLASS, 0xFFE27A, "Идёт захват");
+        ty += 10;
+        legendIcon(g, tx, ty, CASTLE, 0xC8CCD4, "База");
+        ty += 10;
+        legendIcon(g, tx, ty, PIN, MARK_RGB, "Метка");
+        ty += 10;
+        arrow(g, tx + 3, ty + 4, 180.0, 4.5, 0xFFFFFF);
+        g.drawString(font, "Ты", tx + 12, ty, TEXT, true);
+        ty += 10;
+        arrow(g, tx + 3, ty + 4, 180.0, 3.5, mt != null ? mt.color : NEUTRAL_RGB);
+        g.drawString(font, "Союзник", tx + 12, ty, TEXT, true);
 
-        // Подсказки по управлению внизу панели.
-        int hy = y0 + size - 42;
-        g.drawString(font, "ЛКМ — метка", tx, hy, 0xFF8A8F98, true);
-        g.drawString(font, "ПКМ — двигать", tx, hy + 10, 0xFF8A8F98, true);
-        g.drawString(font, "C — к себе", tx, hy + 20, 0xFF8A8F98, true);
-        g.drawString(font, "M — закрыть", tx, hy + 30, 0xFF8A8F98, true);
+        // Управление внизу панели.
+        int hy = y0 + size - 54;
+        g.fill(px + 6, hy - 4, px + PANEL_W - 6, hy - 3, 0x33FFFFFF);
+        keyHint(g, tx, hy, "ЛКМ", "метка");
+        keyHint(g, tx, hy + 10, "ПКМ", "двигать");
+        keyHint(g, tx, hy + 20, "Колесо", "масштаб");
+        keyHint(g, tx, hy + 30, "C", "к себе");
+        keyHint(g, tx, hy + 40, "M", "закрыть");
     }
 
-    private int scoreRow(GuiGraphics g, int x, int y, KillTeam t) {
-        legendRow(g, x, y, 0xFF000000 | t.color, t.title + ": " + ClientTerritory.count(t.ordinal()));
-        return y + 10;
+    private int scoreRow(GuiGraphics g, int x, int right, int y, KillTeam t, int count) {
+        icon(g, x, y, t == KillTeam.GUARD ? SHIELD : SKULL, t.color, 0);
+        g.drawString(font, t.title, x + 12, y, 0xFF000000 | t.color, true);
+        String c = formatArea(count);
+        g.drawString(font, c, right - font.width(c), y, 0xFFFFFFFF, true);
+        return y + 11;
     }
 
-    private void legendRow(GuiGraphics g, int x, int y, int argb, String text) {
-        g.fill(x, y, x + 8, y + 8, 0xFF000000);
-        g.fill(x + 1, y + 1, x + 7, y + 7, argb);
-        g.drawString(font, text, x + 12, y, 0xFFE6E8EC, true);
+    private void legendIcon(GuiGraphics g, int x, int y, String[] pat, int rgb, String text) {
+        icon(g, x, y, pat, rgb, 0);
+        g.drawString(font, text, x + 12, y, TEXT, true);
     }
 
-    private static void marker(GuiGraphics g, int cx, int cy, int half, int rgb) {
-        g.fill(cx - half - 1, cy - half - 1, cx + half + 2, cy + half + 2, 0xFF000000);
-        g.fill(cx - half, cy - half, cx + half + 1, cy + half + 1, 0xFF000000 | rgb);
+    private void keyHint(GuiGraphics g, int x, int y, String key, String desc) {
+        int w = font.width(key) + 6;
+        g.fill(x, y, x + w, y + 10, 0xFF000000);
+        g.fill(x + 1, y + 1, x + w - 1, y + 9, 0xFF3A3F4C);
+        g.fill(x + 1, y + 8, x + w - 1, y + 9, 0xFF23262F);
+        g.drawString(font, key, x + 3, y + 1, 0xFFFFFFFF, false);
+        g.drawString(font, desc, x + w + 4, y + 1, 0xFF9AA0AC, true);
+    }
+
+    // ---------- Рисование иконок ----------
+
+    /** Рисует пиксельную иконку 7x7 с тёмной обводкой; (x, y) — левый верхний угол. */
+    private static void icon(GuiGraphics g, int x, int y, String[] pat, int rgb, int accent) {
+        for (int[] d : OUTLINE) {
+            iconPass(g, x + d[0], y + d[1], pat, rgb, accent, true);
+        }
+        iconPass(g, x, y, pat, rgb, accent, false);
+    }
+
+    private static void iconPass(GuiGraphics g, int x, int y, String[] pat, int rgb, int accent, boolean outline) {
+        for (int r = 0; r < pat.length; r++) {
+            String row = pat[r];
+            int c = 0;
+            while (c < row.length()) {
+                char ch = row.charAt(c);
+                if (ch == '.') {
+                    c++;
+                    continue;
+                }
+                int e = c;
+                while (e < row.length() && row.charAt(e) == ch) {
+                    e++;
+                }
+                int col = outline ? 0xFF000000 : iconColor(ch, rgb, accent);
+                g.fill(x + c, y + r, x + e, y + r + 1, col);
+                c = e;
+            }
+        }
+    }
+
+    private static int iconColor(char ch, int rgb, int accent) {
+        switch (ch) {
+            case 'w':
+                return 0xFFFFFFFF;
+            case 'o':
+                return 0xFF14141C;
+            case 'y':
+                return 0xFF000000 | accent;
+            default:
+                return 0xFF000000 | rgb;
+        }
+    }
+
+    /** Стрелка-указатель, повёрнутая по направлению взгляда (yaw Minecraft: 0 — на юг, карта: север сверху). */
+    private static void arrow(GuiGraphics g, int cx, int cy, double yawDeg, double len, int rgb) {
+        double rad = Math.toRadians(yawDeg);
+        double dx = -Math.sin(rad);
+        double dy = Math.cos(rad);
+        triangle(g, cx, cy, dx, dy, len + 1.5, 0xFF000000);
+        triangle(g, cx, cy, dx, dy, len, 0xFF000000 | rgb);
+    }
+
+    private static void triangle(GuiGraphics g, int cx, int cy, double dx, double dy, double len, int argb) {
+        double tipX = cx + dx * len;
+        double tipY = cy + dy * len;
+        double baseX = cx - dx * len * 0.7;
+        double baseY = cy - dy * len * 0.7;
+        double hw = len * 0.75;
+        double ax = baseX - dy * hw;
+        double ay = baseY + dx * hw;
+        double bx = baseX + dy * hw;
+        double by = baseY - dx * hw;
+        int r = (int) Math.ceil(len * 1.3) + 1;
+        for (int y = -r; y <= r; y++) {
+            for (int x = -r; x <= r; x++) {
+                double px = cx + x + 0.5;
+                double py = cy + y + 0.5;
+                if (inTriangle(px, py, tipX, tipY, ax, ay, bx, by)) {
+                    g.fill(cx + x, cy + y, cx + x + 1, cy + y + 1, argb);
+                }
+            }
+        }
+    }
+
+    private static boolean inTriangle(double px, double py, double x1, double y1, double x2, double y2,
+                                      double x3, double y3) {
+        double d1 = (px - x2) * (y1 - y2) - (x1 - x2) * (py - y2);
+        double d2 = (px - x3) * (y2 - y3) - (x2 - x3) * (py - y3);
+        double d3 = (px - x1) * (y3 - y1) - (x3 - x1) * (py - y1);
+        boolean neg = d1 < 0 || d2 < 0 || d3 < 0;
+        boolean pos = d1 > 0 || d2 > 0 || d3 > 0;
+        return !(neg && pos);
     }
 
     private static int teamOf(UUID id) {
