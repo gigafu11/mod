@@ -25,11 +25,11 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * /kills join legion|guard         — вступить в команду
+ * /kills join rubezh|egida         — вступить в команду
  * /kills leave                     — выйти из команды
- * /kills assign <игрок> legion|guard — назначить игрока (операторы)
+ * /kills assign <игрок> rubezh|egida — назначить игрока (операторы)
  * /kills top                       — счёт убийств и чанков в чате
- * /kills base set legion|guard     — поставить базу команды на чанк, где стоишь (операторы)
+ * /kills base set rubezh|egida     — поставить базу команды на чанк, где стоишь (операторы)
  * /kills base remove               — убрать базу с чанка, где стоишь (операторы)
  * /kills result                    — объявить итоги войны всем (операторы)
  * /kills reset                     — новый раунд: обнулить убийства и территории, базы остаются (операторы)
@@ -94,7 +94,7 @@ public class KillCommands {
             msg = Component.literal(name + " вышел из команды").withStyle(ChatFormatting.GRAY);
         } else {
             msg = Component.literal(name + " вступил в команду ").withStyle(ChatFormatting.YELLOW)
-                    .append(Component.literal(team.title).withStyle(team.format, ChatFormatting.BOLD));
+                    .append(Component.literal(team.full).withStyle(team.format, ChatFormatting.BOLD));
         }
         src.getServer().getPlayerList().broadcastSystemMessage(msg, false);
         return 1;
@@ -130,8 +130,8 @@ public class KillCommands {
     }
 
     private static Component chunksLine(TerritoryData td) {
-        KillTeam g = KillTeam.GUARD;
-        KillTeam l = KillTeam.LEGION;
+        KillTeam g = KillTeam.ALLIANCE;
+        KillTeam l = KillTeam.PACT;
         return Component.literal("Чанки: ").withStyle(ChatFormatting.GRAY)
                 .append(Component.literal(g.title + " " + td.count(g.ordinal())).withStyle(g.format, ChatFormatting.BOLD))
                 .append(Component.literal("  :  ").withStyle(ChatFormatting.GRAY))
@@ -170,8 +170,8 @@ public class KillCommands {
 
     private static int result(CommandSourceStack src) {
         TerritoryData td = TerritoryData.get(src.getServer());
-        int guard = td.count(KillTeam.GUARD.ordinal());
-        int legion = td.count(KillTeam.LEGION.ordinal());
+        int guard = td.count(KillTeam.ALLIANCE.ordinal());
+        int legion = td.count(KillTeam.PACT.ordinal());
 
         src.getServer().getPlayerList().broadcastSystemMessage(
                 Component.literal("— ИТОГИ ВОЙНЫ ЗА ТЕРРИТОРИИ —").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), false);
@@ -181,9 +181,9 @@ public class KillCommands {
         if (guard == legion) {
             verdict = Component.literal("Ничья: чанков поровну.").withStyle(ChatFormatting.YELLOW);
         } else {
-            KillTeam w = guard > legion ? KillTeam.GUARD : KillTeam.LEGION;
+            KillTeam w = guard > legion ? KillTeam.ALLIANCE : KillTeam.PACT;
             verdict = Component.literal("Побеждает ").withStyle(ChatFormatting.YELLOW)
-                    .append(Component.literal(w.title).withStyle(w.format, ChatFormatting.BOLD))
+                    .append(Component.literal(w.full).withStyle(w.format, ChatFormatting.BOLD))
                     .append(Component.literal("!").withStyle(ChatFormatting.YELLOW));
         }
         src.getServer().getPlayerList().broadcastSystemMessage(verdict, false);

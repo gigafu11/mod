@@ -40,7 +40,7 @@ import java.util.UUID;
  * - C — вернуться к себе;
  * - M или Esc — закрыть.
  *
- * У каждого обозначения своя иконка: щит — Гвардия, череп — Легион,
+ * У каждого обозначения своя иконка: флаги команд (Эгида — синий с белым крестом, Рубеж — красный с золотой звездой),
  * пунктирный круг — нейтральные земли, песочные часы — идёт захват, замок — база,
  * булавка — метка, стрелки — ты и союзники.
  *
@@ -72,24 +72,6 @@ public class TerritoryMapScreen extends Screen {
 
     // ---------- Иконки (пиксельные, 7x7; # — цвет, w — белый, o — тёмный, y — акцент) ----------
 
-    private static final String[] SHIELD = {
-            "#######",
-            "#w###.#",
-            "#w#####",
-            "#######",
-            ".#####.",
-            "..###..",
-            "...#..."
-    };
-    private static final String[] SKULL = {
-            ".#####.",
-            "#######",
-            "#oo#oo#",
-            "#oo#oo#",
-            ".##o##.",
-            ".#####.",
-            ".#.#.#."
-    };
     private static final String[] NEUTRAL = {
             "..###..",
             ".#...#.",
@@ -581,10 +563,10 @@ public class TerritoryMapScreen extends Screen {
         // Счёт чанков.
         g.drawString(font, "ЗАХВАЧЕНО", tx, ty, 0xFFFFE9A8, true);
         ty += 11;
-        int guard = ClientTerritory.count(KillTeam.GUARD.ordinal());
-        int legion = ClientTerritory.count(KillTeam.LEGION.ordinal());
-        ty = scoreRow(g, tx, right, ty, KillTeam.GUARD, guard);
-        ty = scoreRow(g, tx, right, ty, KillTeam.LEGION, legion);
+        int guard = ClientTerritory.count(KillTeam.ALLIANCE.ordinal());
+        int legion = ClientTerritory.count(KillTeam.PACT.ordinal());
+        ty = scoreRow(g, tx, right, ty, KillTeam.ALLIANCE, guard);
+        ty = scoreRow(g, tx, right, ty, KillTeam.PACT, legion);
 
         // Полоска соотношения.
         int bw = right - tx;
@@ -593,14 +575,14 @@ public class TerritoryMapScreen extends Screen {
         g.fill(tx + 1, ty + 1, right - 1, ty + 3, 0xFF2A2D36);
         if (total > 0) {
             int gw = (bw - 2) * guard / total;
-            g.fill(tx + 1, ty + 1, tx + 1 + gw, ty + 3, 0xFF000000 | KillTeam.GUARD.color);
-            g.fill(tx + 1 + gw, ty + 1, right - 1, ty + 3, 0xFF000000 | KillTeam.LEGION.color);
+            g.fill(tx + 1, ty + 1, tx + 1 + gw, ty + 3, 0xFF000000 | KillTeam.ALLIANCE.color);
+            g.fill(tx + 1 + gw, ty + 1, right - 1, ty + 3, 0xFF000000 | KillTeam.PACT.color);
         }
         ty += 7;
         if (guard == legion) {
             g.drawString(font, "Пока ничья", tx, ty, 0xFFB8BCC6, true);
         } else {
-            KillTeam lead = guard > legion ? KillTeam.GUARD : KillTeam.LEGION;
+            KillTeam lead = guard > legion ? KillTeam.ALLIANCE : KillTeam.PACT;
             g.drawString(font, "Лидирует: " + lead.title, tx, ty, 0xFF000000 | lead.color, true);
         }
         ty += 14;
@@ -611,10 +593,10 @@ public class TerritoryMapScreen extends Screen {
         ty += 11;
 
         KillTeam mt = KillTeam.byId(teamOf(me.getUUID()));
-        legendIcon(g, tx, ty, SHIELD, KillTeam.GUARD.color, KillTeam.GUARD.title);
-        ty += 10;
-        legendIcon(g, tx, ty, SKULL, KillTeam.LEGION.color, KillTeam.LEGION.title);
-        ty += 10;
+        legendFlag(g, tx, ty, KillTeam.ALLIANCE, KillTeam.ALLIANCE.title);
+        ty += 11;
+        legendFlag(g, tx, ty, KillTeam.PACT, KillTeam.PACT.title);
+        ty += 11;
         legendIcon(g, tx, ty, NEUTRAL, NEUTRAL_RGB, "Нейтральные");
         ty += 10;
         legendIcon(g, tx, ty, HOURGLASS, 0xFFE27A, "Идёт захват");
@@ -640,11 +622,16 @@ public class TerritoryMapScreen extends Screen {
     }
 
     private int scoreRow(GuiGraphics g, int x, int right, int y, KillTeam t, int count) {
-        icon(g, x, y, t == KillTeam.GUARD ? SHIELD : SKULL, t.color, 0);
-        g.drawString(font, t.title, x + 12, y, 0xFF000000 | t.color, true);
+        TeamFlags.draw(g, x, y - 1, t, 9, 6);
+        g.drawString(font, t.title, x + 16, y, 0xFF000000 | t.color, true);
         String c = formatArea(count);
         g.drawString(font, c, right - font.width(c), y, 0xFFFFFFFF, true);
         return y + 11;
+    }
+
+    private void legendFlag(GuiGraphics g, int x, int y, KillTeam t, String text) {
+        TeamFlags.draw(g, x, y - 1, t, 9, 6);
+        g.drawString(font, text, x + 16, y, TEXT, true);
     }
 
     private void legendIcon(GuiGraphics g, int x, int y, String[] pat, int rgb, String text) {

@@ -29,7 +29,7 @@ import java.util.UUID;
  */
 public class KillHud {
 
-    private static final int W = 108;
+    private static final int W = 116;
     private static final int TEAM_H = 30;
     private static final int ROW = 11;
     private static final int FOOT = 12;
@@ -120,9 +120,12 @@ public class KillHud {
                 g.fill(l, top, r, top + blockH, ((int) (tt * 110f) << 24) | t.color);
             }
 
-            // Название.
+            // Флаг и название.
             String title = t.title.toUpperCase(Locale.ROOT);
-            g.drawString(font, title, cx - font.width(title) / 2, top + 2, 0xFF000000 | t.color, true);
+            int fw = TeamFlags.footprintW(9);
+            int startX = cx - (fw + 3 + font.width(title)) / 2;
+            TeamFlags.draw(g, startX, top + 1, t, 9, 6);
+            g.drawString(font, title, startX + fw + 3, top + 2, 0xFF000000 | t.color, true);
 
             // Счёт, при очке "подпрыгивает".
             String s = String.valueOf(sc[i]);
